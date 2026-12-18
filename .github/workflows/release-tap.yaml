@@ -2,15 +2,39 @@ name: Release Homebrew Tap
 on:
   release:
     types: [published]
+
+permissions:
+  contents: read
 jobs:
+  
   test:
+    outputs:
+      commit: ${{ steps.verify.outputs.commit }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout gitid source code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+
+      - name: Verify release tag is on main
+        id: verify
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          tag_commit="$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")"
+          main_commit="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          if ! git merge-base --is-ancestor "$tag_commit" "$main_commit"; then
+            echo "::error::Release tag ${RELEASE_TAG} is not on main."
+            exit 1
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
 
@@ -22,29 +46,34 @@ jobs:
 
   release-tap:
     needs: test
+    environment: production
     runs-on: ubuntu-latest
     steps:
       - name: Checkout gitid source code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.test.outputs.commit }}
 
       - name: Calculate Release SHA-256
         id: sha
         env:
           TAG_NAME: "${{ github.event.release.tag_name }}"
+          COMMIT: "${{ needs.test.outputs.commit }}"
           GITHUB_REPOSITORY: "${{ github.repository }}"
         run: |
           set -euo pipefail
-          URL="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG_NAME}.tar.gz"
+          URL="https://github.com/${GITHUB_REPOSITORY}/archive/${COMMIT}.tar.gz"
           
           # Download tarball and compute SHA-256
           SHA256=$(curl --fail --show-error --silent --location "$URL" | sha256sum | awk '{ print $1 }')
           
           echo "tag=${TAG_NAME}" >> $GITHUB_OUTPUT
+          echo "commit=${COMMIT}" >> $GITHUB_OUTPUT
           echo "sha256=${SHA256}" >> $GITHUB_OUTPUT
           echo "url=${URL}" >> $GITHUB_OUTPUT
 
       - name: Checkout homebrew-tap repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 'yeminko/homebrew-tap'
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -53,13 +82,20 @@ jobs:
       - name: Update gitid.rb Formula
         env:
           TAG: "${{ steps.sha.outputs.tag }}"
+          COMMIT: "${{ steps.sha.outputs.commit }}"
           SHA256: "${{ steps.sha.outputs.sha256 }}"
         run: |
           cd homebrew-tap
+          VERSION="${TAG#v}"
           
-          # Update the URL tag line and sha256 line inside gitid.rb
-          sed -i -E "s|url \"https://github.com/yeminko/gitid/archive/refs/tags/.*\.tar\.gz\"|url \"https://github.com/yeminko/gitid/archive/refs/tags/${TAG}.tar.gz\"|" gitid.rb
+          # Update the URL commit line and sha256 line inside gitid.rb
+          sed -i -E "s|url \"https://github.com/yeminko/gitid/archive/.*\.tar\.gz\"|url \"https://github.com/yeminko/gitid/archive/${COMMIT}.tar.gz\"|" gitid.rb
           sed -i -E "s|sha256 \".*\"|sha256 \"${SHA256}\"|" gitid.rb
+          if grep -q '^  version "' gitid.rb; then
+            sed -i -E "s|^  version \".*\"|  version \"${VERSION}\"|" gitid.rb
+          else
+            sed -i -E "/^  url /a\\  version \"${VERSION}\"" gitid.rb
+          fi
 
       - name: Commit and Push to homebrew-tap
         env:
