@@ -56,7 +56,7 @@ def search_git_repositories(search_path) -> list[Path]:
         # Clean up the spinner line output
         print("\r" + " " * 40 + "\r", end="", flush=True)
         elapsed = time.time() - start_time
-        print(f"Total elapsed time: {elapsed:.1f}s")
+        print(f"Found {len(repo_paths)} repositories in {elapsed:.1f}s")
 
     return sorted(repo_paths)
 
@@ -135,12 +135,12 @@ def create_parser() -> ArgumentParser:
 
 
 def prompt_options() -> Literal["ALL", "SPECIFIC"]:
-    print("\nOptions:")
-    print("  [1] Update Git username and/or email for ALL repositories")
-    print("  [2] Update Git username and/or email for a SPECIFIC repository")
+    print("\nUpdate Git user config:")
+    print("  [1] All repos")
+    print("  [2] One repo")
     print("  [q] Quit")
 
-    choice = input("\nEnter your choice: ").strip().lower()
+    choice = input("\nChoice [1, 2, q]: ").strip().lower()
 
     if choice == "1":
         return "ALL"
@@ -172,7 +172,7 @@ def prompt_email() -> str:
 def prompt_repo_index(repo_paths: list[Path]) -> int:
     try:
         repo_number = int(
-            input(f"Enter repository number (1-{len(repo_paths)}): ").strip())
+            input(f"Repo number [1-{len(repo_paths)}]: ").strip())
 
         if repo_number < 1 or repo_number > len(repo_paths):
             print("Invalid repository number.")
@@ -185,8 +185,14 @@ def prompt_repo_index(repo_paths: list[Path]) -> int:
         sys.exit(1)
 
 
-def prompt_update_options() -> Literal["USERNAME", "EMAIL", "BOTH"]:
-    print("\nWhat would you like to update?")
+def prompt_update_options(repo_scope: Literal["ALL", "SPECIFIC"]) -> Literal["USERNAME", "EMAIL", "BOTH"]:
+
+    if repo_scope == "ALL":
+        header = "Update for all repos: "
+    else:
+        header = "Update for one repo: "
+
+    print(f"\n{header}")
     print("  [1] Username")
     print("  [2] Email")
     print("  [3] Both")
@@ -204,8 +210,26 @@ def prompt_update_options() -> Literal["USERNAME", "EMAIL", "BOTH"]:
         sys.exit(1)
 
 
-def prompt_update_values() -> tuple[str | None, str | None]:
-    choice = prompt_update_options()
+def prompt_update_values(repo_scope: Literal["ALL", "SPECIFIC"]) -> tuple[str | None, str | None]:
+    choice = prompt_update_options(repo_scope)
+
+    if choice == "USERNAME":
+        username = prompt_username()
+        return username, None
+    elif choice == "EMAIL":
+        email = prompt_email()
+        return None, email
+    elif choice == "BOTH":
+        username = prompt_username()
+        email = prompt_email()
+        return username, email
+    else:
+        print("Invalid choice.")
+        sys.exit(1)
+
+
+def prompt_for_specific_values(repo_scope: Literal["ALL", "SPECIFIC"]) -> tuple[str | None, str | None]:
+    choice = prompt_update_options(repo_scope)
 
     if choice == "USERNAME":
         username = prompt_username()
@@ -223,13 +247,16 @@ def prompt_update_values() -> tuple[str | None, str | None]:
 
 
 def update_all_interactive(repo_paths: list[Path]) -> None:
-    username, email = prompt_update_values()
+    username, email = prompt_update_values("ALL")
     update_git_repositories(repo_paths, username, email)
     print(f"\nUpdated {len(repo_paths)} repositories.")
 
 
 def update_specific_interactive(repo_path: Path) -> None:
-    username, email = prompt_update_values()
+    repo_name = repo_path.name
+    print(
+        f"\nUpdating \033[92m{repo_name}\033[0m (press Enter to keep current):")
+    username, email = prompt_update_values("SPECIFIC")
     update_git_repository(repo_path, username, email)
     print(f"\nUpdated repository: {repo_path}")
 
@@ -239,14 +266,13 @@ def main():
     args = parser.parse_args()
     args_path = args.path
 
-    print(f"Searching for Git repositories in: {args_path}")
+    print(f"Searching in: {args_path}")
     repo_paths = search_git_repositories(args_path)
 
     if not repo_paths:
-        print("No Git repositories found.")
+        print("No repositories found.")
         return
 
-    print(f"Found {len(repo_paths)} Git repository(ies).")
     display_git_repositories(repo_paths)
 
     choice = prompt_options()
